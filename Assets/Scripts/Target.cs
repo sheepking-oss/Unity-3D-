@@ -12,6 +12,11 @@ public class Target : MonoBehaviour, IPooledObject
     public GameObject destroyEffect;
     public float destroyEffectDuration = 2f;
 
+    [Header("Collision Settings")]
+    public bool useEnhancedCollision = true;
+    public float collisionPadding = 0.1f;
+    public LayerMask detectionLayerMask;
+
     [Header("Effects Pool")]
     public string destroyEffectPoolName = "DestroyEffect";
 
@@ -22,6 +27,7 @@ public class Target : MonoBehaviour, IPooledObject
     private Vector3 originalScale;
     private bool isInPool = false;
     private bool hasBeenHit = false;
+    private Collider enhancedCollider;
 
     void Awake()
     {
@@ -29,6 +35,11 @@ public class Target : MonoBehaviour, IPooledObject
         col = GetComponent<Collider>();
         rb = GetComponent<Rigidbody>();
         originalScale = transform.localScale;
+
+        if (detectionLayerMask == 0)
+        {
+            detectionLayerMask = LayerMask.GetMask("Default");
+        }
     }
 
     public void OnObjectSpawn()
@@ -39,6 +50,7 @@ public class Target : MonoBehaviour, IPooledObject
         if (col != null)
         {
             col.enabled = true;
+            col.isTrigger = false;
         }
 
         if (rb != null)
@@ -46,10 +58,17 @@ public class Target : MonoBehaviour, IPooledObject
             rb.isKinematic = true;
             rb.velocity = Vector3.zero;
             rb.angularVelocity = Vector3.zero;
+            rb.collisionDetectionMode = CollisionDetectionMode.Continuous;
+            rb.interpolation = RigidbodyInterpolation.Interpolate;
         }
 
         transform.localScale = originalScale;
         transform.rotation = Quaternion.identity;
+
+        if (useEnhancedCollision)
+        {
+            EnsureEnhancedCollider();
+        }
     }
 
     public void OnObjectReturn()
@@ -68,6 +87,37 @@ public class Target : MonoBehaviour, IPooledObject
             rb.angularVelocity = Vector3.zero;
             rb.isKinematic = true;
         }
+    }
+
+    void EnsureEnhancedCollider()
+    {
+        if (enhancedCollider != null)
+        {
+            enhancedCollider.enabled = true;
+            return;
+        }
+
+        if (col == null) return;
+
+        Bounds bounds = col.bounds;
+        Vector3 center = bounds.center;
+        Vector3 size = bounds.size;
+
+        size.x += collisionPadding * 2f;
+        size.y += collisionPadding * 2f;
+        size.z += collisionPadding * 2f;
+
+        GameObject colliderObj = new GameObject("EnhancedCollider");
+        colliderObj.transform.SetParent(transform);
+        colliderObj.transform.localPosition = Vector3.zero;
+        colliderObj.transform.localRotation = Quaternion.identity;
+
+        BoxCollider boxCollider = colliderObj.AddComponent<BoxCollider>();
+        boxCollider.center = center - transform.position;
+        boxCollider.size = size;
+        boxCollider.isTrigger = false;
+
+        enhancedCollider = boxCollider;
     }
 
     public void Initialize(int score, Color color, TargetSpawner targetSpawner)
@@ -108,7 +158,7 @@ public class Target : MonoBehaviour, IPooledObject
         }
     }
 
-    void OnHit()
+    public void OnHit()
     {
         if (hasBeenHit || isInPool) return;
 
@@ -209,6 +259,11 @@ public class Target : MonoBehaviour, IPooledObject
     {
         if (isInPool) return;
 
+        if (enhancedCollider != null)
+        {
+            enhancedCollider.enabled = false;
+        }
+
         if (ObjectPoolManager.Instance != null && ObjectPoolManager.Instance.HasPool(poolName))
         {
             ObjectPoolManager.Instance.ReturnToPool(poolName, gameObject);
@@ -222,5 +277,20 @@ public class Target : MonoBehaviour, IPooledObject
     public bool IsAvailable()
     {
         return !isInPool && !hasBeenHit;
+    }
+
+    void OnDrawGizmosSelected()
+    {
+        if (col != null && useEnhancedCollision)
+        {
+            Gizmos.color = Color.green;
+            Bounds bounds = col.bounds;
+            Vector3 size = bounds.size;
+            size.x += collisionPadding * 2f;
+            size.y += collisionPadding * 2f;
+            size.z += collisionPadding * 2f;
+
+            Gizmos.DrawWireCube(bounds.center, size);
+        }
     }
 }
