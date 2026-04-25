@@ -3,14 +3,28 @@ using System.Collections.Generic;
 
 public class TrajectoryPredictor : MonoBehaviour
 {
+    [Header("Trajectory Settings")]
     public LineRenderer lineRenderer;
-    public int maxPoints = 100;
-    public float timeStep = 0.1f;
+    public int maxPoints = 50;
+    public float timeStep = 0.15f;
     public float gravity = 9.8f;
     public LayerMask collisionLayerMask;
 
+    [Header("Optimization")]
+    public bool useFixedUpdate = true;
+    public int predictionSkipFrames = 0;
+
     private bool isShowingTrajectory = false;
-    private List<Vector3> trajectoryPoints = new List<Vector3>();
+    private Vector3[] trajectoryPoints;
+    private int currentPointCount = 0;
+    private int frameCounter = 0;
+    private Vector3 lastStartPosition;
+    private Vector3 lastForce;
+
+    void Awake()
+    {
+        trajectoryPoints = new Vector3[maxPoints];
+    }
 
     void Start()
     {
@@ -18,22 +32,44 @@ public class TrajectoryPredictor : MonoBehaviour
         {
             lineRenderer = GetComponent<LineRenderer>();
         }
-        
+
         if (lineRenderer != null)
         {
             lineRenderer.positionCount = 0;
+            lineRenderer.enabled = false;
         }
     }
 
     public void PredictTrajectory(Vector3 startPosition, Vector3 force)
     {
         if (lineRenderer == null) return;
+        if (!isShowingTrajectory) return;
 
-        trajectoryPoints.Clear();
+        if (predictionSkipFrames > 0)
+        {
+            frameCounter++;
+            if (frameCounter < predictionSkipFrames) return;
+            frameCounter = 0;
+        }
+
+        if (force == Vector3.zero)
+        {
+            ClearTrajectory();
+            return;
+        }
+
+        CalculateTrajectory(startPosition, force);
+        UpdateLineRenderer();
+    }
+
+    void CalculateTrajectory(Vector3 startPosition, Vector3 force)
+    {
+        currentPointCount = 0;
         Vector3 currentPosition = startPosition;
         Vector3 currentVelocity = force;
 
-        trajectoryPoints.Add(currentPosition);
+        trajectoryPoints[currentPointCount] = currentPosition;
+        currentPointCount++;
 
         for (int i = 1; i < maxPoints; i++)
         {
@@ -47,18 +83,29 @@ public class TrajectoryPredictor : MonoBehaviour
 
             currentPosition = nextPosition;
             currentVelocity = nextVelocity;
-            trajectoryPoints.Add(currentPosition);
+            trajectoryPoints[currentPointCount] = currentPosition;
+            currentPointCount++;
         }
-
-        UpdateLineRenderer();
     }
 
     void UpdateLineRenderer()
     {
+        if (lineRenderer == null) return;
+
+        lineRenderer.positionCount = currentPointCount;
+
+        if (currentPointCount > 0)
+        {
+            lineRenderer.SetPositions(trajectoryPoints);
+        }
+    }
+
+    public void ClearTrajectory()
+    {
+        currentPointCount = 0;
         if (lineRenderer != null)
         {
-            lineRenderer.positionCount = trajectoryPoints.Count;
-            lineRenderer.SetPositions(trajectoryPoints.ToArray());
+            lineRenderer.positionCount = 0;
         }
     }
 
@@ -78,5 +125,21 @@ public class TrajectoryPredictor : MonoBehaviour
         {
             lineRenderer.enabled = false;
         }
+        ClearTrajectory();
+    }
+
+    void OnDestroy()
+    {
+        trajectoryPoints = null;
+    }
+
+    public int GetCurrentPointCount()
+    {
+        return currentPointCount;
+    }
+
+    public bool IsShowingTrajectory()
+    {
+        return isShowingTrajectory;
     }
 }
