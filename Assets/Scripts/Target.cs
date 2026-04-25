@@ -1,18 +1,73 @@
 using UnityEngine;
+using System.Collections;
 
-public class Target : MonoBehaviour
+public class Target : MonoBehaviour, IPooledObject
 {
+    [Header("Pool Settings")]
+    public string poolName = "Target";
+
+    [Header("Target Settings")]
     public int scoreValue = 10;
     public Color targetColor = Color.white;
     public GameObject destroyEffect;
     public float destroyEffectDuration = 2f;
 
+    [Header("Effects Pool")]
+    public string destroyEffectPoolName = "DestroyEffect";
+
     private TargetSpawner spawner;
     private Renderer targetRenderer;
+    private Collider col;
+    private Rigidbody rb;
+    private Vector3 originalScale;
+    private bool isInPool = false;
+    private bool hasBeenHit = false;
 
     void Awake()
     {
         targetRenderer = GetComponent<Renderer>();
+        col = GetComponent<Collider>();
+        rb = GetComponent<Rigidbody>();
+        originalScale = transform.localScale;
+    }
+
+    public void OnObjectSpawn()
+    {
+        isInPool = false;
+        hasBeenHit = false;
+
+        if (col != null)
+        {
+            col.enabled = true;
+        }
+
+        if (rb != null)
+        {
+            rb.isKinematic = true;
+            rb.velocity = Vector3.zero;
+            rb.angularVelocity = Vector3.zero;
+        }
+
+        transform.localScale = originalScale;
+        transform.rotation = Quaternion.identity;
+    }
+
+    public void OnObjectReturn()
+    {
+        isInPool = true;
+        hasBeenHit = true;
+
+        if (col != null)
+        {
+            col.enabled = false;
+        }
+
+        if (rb != null)
+        {
+            rb.velocity = Vector3.zero;
+            rb.angularVelocity = Vector3.zero;
+            rb.isKinematic = true;
+        }
     }
 
     public void Initialize(int score, Color color, TargetSpawner targetSpawner)
@@ -23,12 +78,18 @@ public class Target : MonoBehaviour
 
         if (targetRenderer != null)
         {
-            targetRenderer.material.color = targetColor;
+            Material mat = targetRenderer.material;
+            if (mat != null)
+            {
+                mat.color = targetColor;
+            }
         }
     }
 
     void OnCollisionEnter(Collision collision)
     {
+        if (isInPool || hasBeenHit) return;
+
         Banana banana = collision.gameObject.GetComponent<Banana>();
         if (banana != null)
         {
@@ -38,6 +99,8 @@ public class Target : MonoBehaviour
 
     void OnTriggerEnter(Collider other)
     {
+        if (isInPool || hasBeenHit) return;
+
         Banana banana = other.gameObject.GetComponent<Banana>();
         if (banana != null)
         {
@@ -47,6 +110,10 @@ public class Target : MonoBehaviour
 
     void OnHit()
     {
+        if (hasBeenHit || isInPool) return;
+
+        hasBeenHit = true;
+
         if (GameManager.Instance != null)
         {
             GameManager.Instance.AddScore(scoreValue);
@@ -58,11 +125,36 @@ public class Target : MonoBehaviour
         }
 
         PlayDestroyEffect();
-        Destroy(gameObject);
+        ReturnToPool();
     }
 
     void PlayDestroyEffect()
     {
+        if (!string.IsNullOrEmpty(destroyEffectPoolName) && ObjectPoolManager.Instance != null)
+        {
+            if (ObjectPoolManager.Instance.HasPool(destroyEffectPoolName))
+            {
+                GameObject effect = ObjectPoolManager.Instance.SpawnFromPool(
+                    destroyEffectPoolName,
+                    transform.position,
+                    transform.rotation
+                );
+
+                if (effect != null)
+                {
+                    ParticleSystem ps = effect.GetComponent<ParticleSystem>();
+                    if (ps != null)
+                    {
+                        ParticleSystem.MainModule main = ps.main;
+                        main.startColor = targetColor;
+                    }
+
+                    StartCoroutine(ReturnEffectToPoolAfterDelay(effect, destroyEffectPoolName, destroyEffectDuration));
+                }
+                return;
+            }
+        }
+
         if (destroyEffect != null)
         {
             GameObject effect = Instantiate(destroyEffect, transform.position, transform.rotation);
@@ -74,8 +166,22 @@ public class Target : MonoBehaviour
         }
     }
 
+    IEnumerator ReturnEffectToPoolAfterDelay(GameObject effect, string effectPoolName, float delay)
+    {
+        yield return new WaitForSeconds(delay);
+        if (effect != null && ObjectPoolManager.Instance != null)
+        {
+            ObjectPoolManager.Instance.ReturnToPool(effectPoolName, effect);
+        }
+    }
+
     void CreateDefaultEffect()
     {
+        if (!string.IsNullOrEmpty(destroyEffectPoolName) && ObjectPoolManager.Instance != null)
+        {
+            return;
+        }
+
         GameObject effect = new GameObject("DestroyEffect");
         effect.transform.position = transform.position;
 
@@ -97,5 +203,24 @@ public class Target : MonoBehaviour
 
         particleSystem.Play();
         Destroy(effect, 2f);
+    }
+
+    void ReturnToPool()
+    {
+        if (isInPool) return;
+
+        if (ObjectPoolManager.Instance != null && ObjectPoolManager.Instance.HasPool(poolName))
+        {
+            ObjectPoolManager.Instance.ReturnToPool(poolName, gameObject);
+        }
+        else
+        {
+            Destroy(gameObject);
+        }
+    }
+
+    public bool IsAvailable()
+    {
+        return !isInPool && !hasBeenHit;
     }
 }
